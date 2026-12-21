@@ -1,0 +1,245 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'francis.augusto@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPost(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 120 && data.slug.matches('^[a-z0-9-]+$')
+        && data.category in ['Bate e Volta', 'Viagens', 'Irmandade', 'Garagem', 'Ação Social', 'Eventos']
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 400
+        && data.content is string && data.content.size() >= 2 && data.content.size() <= 15000
+        && data.coverUrl is string && data.coverUrl.size() >= 1 && data.coverUrl.size() <= 600
+        && data.mediaItems is list && data.mediaItems.size() <= 24
+        && (
+          data.mediaItems.size() == 0 || (
+            data.mediaItems[0] is map
+            && data.mediaItems[0].keys().hasAll(['type', 'url'])
+            && data.mediaItems[0].keys().hasOnly(['type', 'url', 'caption'])
+            && data.mediaItems[0].type in ['image', 'video', 'youtube', 'instagram']
+            && data.mediaItems[0].url is string && data.mediaItems[0].url.size() <= 600
+          )
+        )
+        && data.location is string && data.location.size() <= 120
+        && (!('distanceKm' in data) || (data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 50000))
+        && data.eventDate is string && data.eventDate.size() >= 4 && data.eventDate.size() <= 40
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.featured is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.dateLabel is string && data.dateLabel.size() >= 2 && data.dateLabel.size() <= 40
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 120
+        && data.command is string && data.command.size() >= 2 && data.command.size() <= 80
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 2000
+        && data.coverUrl is string && data.coverUrl.size() >= 1 && data.coverUrl.size() <= 600
+        && data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 50000
+        && data.participants is number && data.participants >= 0 && data.participants <= 50000
+        && data.galleryUrls is list && data.galleryUrls.size() <= 30
+        && (data.galleryUrls.size() == 0 || (data.galleryUrls[0] is string && data.galleryUrls[0].size() <= 600))
+        && data.videoUrl is string && data.videoUrl.size() <= 600
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInstagramPost(data) {
+      return data.permalink is string && data.permalink.size() >= 10 && data.permalink.size() <= 500
+        && data.permalink.matches('^https://(www\\.)?instagram\\.com/(p|reel|tv)/[A-Za-z0-9_-]+/?.*$')
+        && data.shortcode is string && data.shortcode.size() >= 3 && data.shortcode.size() <= 64
+        && data.shortcode.matches('^[A-Za-z0-9_-]+$')
+        && data.mediaType in ['IMAGE', 'VIDEO', 'CAROUSEL_ALBUM', 'REEL']
+        && data.caption is string && data.caption.size() <= 1000
+        && data.thumbnailUrl is string && data.thumbnailUrl.size() <= 600
+        && data.postedAt is string && data.postedAt.size() >= 2 && data.postedAt.size() <= 40
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.blogTitle is string && data.blogTitle.size() >= 2 && data.blogTitle.size() <= 80
+        && data.memberName is string && data.memberName.size() >= 2 && data.memberName.size() <= 80
+        && data.commandName is string && data.commandName.size() >= 2 && data.commandName.size() <= 80
+        && data.instagramHandle is string && data.instagramHandle.size() >= 2 && data.instagramHandle.size() <= 60
+        && data.instagramHandle.matches('^@?[a-zA-Z0-9._]+$')
+        && data.instagramProfileUrl is string && data.instagramProfileUrl.size() >= 10 && data.instagramProfileUrl.size() <= 300
+        && data.instagramProfileUrl.matches('^https://(www\\.)?instagram\\.com/.*$')
+        && data.bio is string && data.bio.size() <= 500
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    match /posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if resource.data.title is string;
+
+      allow create: if isAdmin()
+        && isValidId(postId)
+        && incoming().keys().hasAll([
+          'title', 'slug', 'category', 'summary', 'content', 'coverUrl',
+          'mediaItems', 'location', 'eventDate', 'authorId', 'authorName',
+          'featured', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'title', 'slug', 'category', 'summary', 'content', 'coverUrl',
+          'mediaItems', 'location', 'distanceKm', 'eventDate', 'authorId',
+          'authorName', 'featured', 'createdAt', 'updatedAt'
+        ])
+        && isValidPost(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'slug', 'category', 'summary', 'content', 'coverUrl',
+          'mediaItems', 'location', 'distanceKm', 'eventDate', 'featured', 'updatedAt'
+        ])
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(postId);
+    }
+
+    match /events/{eventId} {
+      allow get: if isValidId(eventId);
+      allow list: if resource.data.title is string;
+
+      allow create: if isAdmin()
+        && isValidId(eventId)
+        && incoming().keys().hasAll([
+          'title', 'dateLabel', 'location', 'command', 'description',
+          'coverUrl', 'distanceKm', 'participants', 'galleryUrls',
+          'videoUrl', 'authorId', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'title', 'dateLabel', 'location', 'command', 'description',
+          'coverUrl', 'distanceKm', 'participants', 'galleryUrls',
+          'videoUrl', 'authorId', 'createdAt', 'updatedAt'
+        ])
+        && isValidEvent(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'dateLabel', 'location', 'command', 'description',
+          'coverUrl', 'distanceKm', 'participants', 'galleryUrls',
+          'videoUrl', 'updatedAt'
+        ])
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(eventId);
+    }
+
+    match /instagramPosts/{igId} {
+      allow get: if isValidId(igId);
+      allow list: if resource.data.shortcode is string;
+
+      allow create: if isAdmin()
+        && isValidId(igId)
+        && incoming().keys().hasAll([
+          'permalink', 'shortcode', 'mediaType', 'caption',
+          'thumbnailUrl', 'postedAt', 'authorId', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'permalink', 'shortcode', 'mediaType', 'caption',
+          'thumbnailUrl', 'postedAt', 'authorId', 'createdAt'
+        ])
+        && isValidInstagramPost(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(igId)
+        && isValidInstagramPost(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'permalink', 'shortcode', 'mediaType', 'caption',
+          'thumbnailUrl', 'postedAt'
+        ])
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() && isValidId(igId);
+    }
+
+    match /siteSettings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+
+      allow create: if isAdmin()
+        && settingId == 'main'
+        && incoming().keys().hasAll([
+          'blogTitle', 'memberName', 'commandName', 'instagramHandle',
+          'instagramProfileUrl', 'bio', 'updatedBy', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'blogTitle', 'memberName', 'commandName', 'instagramHandle',
+          'instagramProfileUrl', 'bio', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSiteSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && settingId == 'main'
+        && isValidSiteSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'blogTitle', 'memberName', 'commandName', 'instagramHandle',
+          'instagramProfileUrl', 'bio', 'updatedBy', 'updatedAt'
+        ])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}

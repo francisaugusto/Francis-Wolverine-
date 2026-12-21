@@ -1,0 +1,6 @@
+{
+  "name": "Insanos MC — Diário de Estrada",
+  "description": "Blog, galeria de fotos e vídeos, arquivo de eventos passados e integração com o Instagram para integrantes do Insanos MC, com acesso web e mobile.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
